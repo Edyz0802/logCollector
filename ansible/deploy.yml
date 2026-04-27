@@ -1,0 +1,150 @@
+---
+- name: Bootstrap VM and deploy observability stack
+  hosts: production
+  become: true
+  gather_facts: true
+
+  tasks:
+    - name: Install required system packages
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - curl
+          - gnupg
+          - lsb-release
+          - docker.io
+          - python3-pip
+        state: present
+        update_cache: true
+
+    - name: Try installing Docker Compose plugin
+      ansible.builtin.apt:
+        name: docker-compose-plugin
+        state: present
+      register: compose_plugin_install
+      failed_when: false
+
+    - name: Install legacy docker-compose when plugin is unavailable
+      ansible.builtin.apt:
+        name: docker-compose
+        state: present
+      when: compose_plugin_install is failed
+
+    - name: Enable and start Docker
+      ansible.builtin.systemd:
+        name: docker
+        enabled: true
+        state: started
+
+    - name: Create observability directories
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+      loop: "{{ observability_directories }}"
+
+    - name: Copy compose files
+      ansible.builtin.copy:
+        src: ../compose/
+        dest: "{{ observability_compose_dir }}/"
+        owner: root
+        group: root
+        mode: preserve
+
+    - name: Copy configuration files
+      ansible.builtin.copy:
+        src: ../config/
+        dest: "{{ observability_config_dir }}/"
+        owner: root
+        group: root
+        mode: preserve
+
+    - name: Copy utility scripts
+      ansible.builtin.copy:
+        src: ../scripts/
+        dest: "{{ observability_scripts_dir }}/"
+        owner: root
+        group: root
+        mode: preserve
+
+    - name: Ensure utility scripts are executable
+      ansible.builtin.file:
+        path: "{{ item }}"
+        owner: root
+        group: root
+        mode: "0755"
+      loop:
+        - "{{ observability_scripts_dir }}/backup.sh"
+        - "{{ observability_scripts_dir }}/restore.sh"
+
+    - name: Render compose environment file
+      ansible.builtin.template:
+        src: templates/observability.env.j2
+        dest: "{{ observability_compose_dir }}/.env"
+        owner: root
+        group: root
+        mode: "0600"
+
+    - name: Create Grafana admin password secret
+      ansible.builtin.copy:
+        content: "{{ grafana_admin_password }}\n"
+        dest: "{{ observability_secrets_dir }}/grafana_admin_password.txt"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+
+    - name: Replace default domain in Nginx config
+      ansible.builtin.replace:
+        path: "{{ observability_config_dir }}/nginx/nginx.conf"
+        regexp: "observability\\.example\\.local"
+        replace: "{{ observability_domain }}"
+
+    - name: Replace default domain in Grafana config
+      ansible.builtin.replace:
+        path: "{{ observability_config_dir }}/grafana/grafana.ini"
+        regexp: "observability\\.example\\.local"
+        replace: "{{ observability_domain }}"
+
+    - name: Check TLS certificate
+      ansible.builtin.stat:
+        path: "{{ observability_config_dir }}/nginx/certs/fullchain.pem"
+      register: tls_cert
+
+    - name: Check TLS private key
+      ansible.builtin.stat:
+        path: "{{ observability_config_dir }}/nginx/certs/privkey.pem"
+      register: tls_key
+
+    - name: Ensure TLS files are present
+      ansible.builtin.assert:
+        that:
+          - tls_cert.stat.exists
+          - tls_key.stat.exists
+        fail_msg: "Certificati TLS mancanti in config/nginx/certs (fullchain.pem e privkey.pem)."
+
+    - name: Detect available compose command
+      ansible.builtin.shell: |
+        if docker compose version >/dev/null 2>&1; then
+          echo "docker compose"
+        elif docker-compose version >/dev/null 2>&1; then
+          echo "docker-compose"
+        else
+          exit 1
+        fi
+      args:
+        executable: /bin/bash
+      register: compose_command
+      changed_when: false
+
+    - name: Pull container images
+      ansible.builtin.shell: "{{ compose_command.stdout }} pull"
+      args:
+        chdir: "{{ observability_compose_dir }}"
+
+    - name: Start stack
+      ansible.builtin.shell: "{{ compose_command.stdout }} up -d --remove-orphans"
+      args:
+        chdir: "{{ observability_compose_dir }}"

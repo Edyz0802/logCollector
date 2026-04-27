@@ -1,0 +1,16 @@
+1) Aggiorna inventory/production.ini:
+   - ansible_host
+   - ansible_user
+   - observability_domain
+   - gf_admin_user
+   - grafana_admin_password
+
+2) Copia i certificati TLS reali in config/nginx/certs:
+   - fullchain.pem
+   - privkey.pem
+
+3) Esegui il deploy:
+   ansible-playbook -i inventory/production.ini deploy.yml
+
+Suggerimento sicurezza:
+- Sposta grafana_admin_password in Ansible Vault prima di usare produzione.

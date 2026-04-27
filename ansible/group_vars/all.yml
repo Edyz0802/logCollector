@@ -1,0 +1,20 @@
+---
+observability_root: /opt/observability
+observability_compose_dir: "{{ observability_root }}/compose"
+observability_config_dir: "{{ observability_root }}/config"
+observability_data_dir: "{{ observability_root }}/data"
+observability_scripts_dir: "{{ observability_root }}/scripts"
+observability_secrets_dir: "{{ observability_root }}/secrets"
+observability_backups_dir: "{{ observability_root }}/backups"
+
+observability_directories:
+  - "{{ observability_root }}"
+  - "{{ observability_compose_dir }}"
+  - "{{ observability_config_dir }}"
+  - "{{ observability_data_dir }}"
+  - "{{ observability_data_dir }}/mimir"
+  - "{{ observability_data_dir }}/loki"
+  - "{{ observability_data_dir }}/grafana"
+  - "{{ observability_scripts_dir }}"
+  - "{{ observability_secrets_dir }}"
+  - "{{ observability_backups_dir }}"
