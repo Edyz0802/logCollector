@@ -1,0 +1,14 @@
+# Runtime data
+data/
+backups/
+var/
+
+# Secrets and certificates
+secrets/*
+!secrets/.gitkeep
+config/nginx/certs/*
+!config/nginx/certs/.gitkeep
+
+# Editor/system
+.DS_Store
+*.swp

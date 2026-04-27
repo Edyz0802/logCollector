@@ -1,0 +1,164 @@
+// Alloy config - nodo centrale observability
+// Sostituisci i label statici sotto con i tuoi valori reali.
+logging {
+  level  = "info"
+  format = "logfmt"
+}
+
+// =========================
+// METRICHE
+// =========================
+
+// Exporter host Linux (CPU, RAM, FS, rete, load, ecc.)
+prometheus.exporter.unix "host" {}
+
+// Scrape metriche host
+prometheus.scrape "host" {
+  targets         = prometheus.exporter.unix.host.targets
+  job_name        = "node"
+  scrape_interval = "30s"
+  forward_to      = [prometheus.relabel.common.receiver]
+}
+
+// Scrape metriche container da cAdvisor
+prometheus.scrape "cadvisor" {
+  targets = [
+    { "__address__" = "cadvisor:8080" }
+  ]
+  job_name        = "cadvisor"
+  scrape_interval = "30s"
+  forward_to      = [prometheus.relabel.common.receiver]
+}
+
+// Scrape servizi dello stack (self-monitoring)
+prometheus.scrape "stack" {
+  targets = [
+    { "__address__" = "mimir:9009", "job" = "mimir" },
+    { "__address__" = "loki:3100", "job" = "loki" },
+    { "__address__" = "alloy:12345", "job" = "alloy" }
+  ]
+  metrics_path    = "/metrics"
+  scrape_interval = "30s"
+  forward_to      = [prometheus.relabel.common.receiver]
+}
+
+// Aggiunta label comuni
+prometheus.relabel "common" {
+  forward_to = [prometheus.remote_write.mimir.receiver]
+
+  rule {
+    target_label = "env"
+    replacement  = "preprod"
+  }
+  rule {
+    target_label = "role"
+    replacement  = "obs-central"
+  }
+  rule {
+    target_label = "site"
+    replacement  = "dc1"
+  }
+  rule {
+    target_label = "instance"
+    replacement  = "obs-vm01"
+  }
+}
+
+// Forward metriche a Mimir
+prometheus.remote_write "mimir" {
+  endpoint {
+    url = "http://mimir:9009/api/v1/push"
+    queue_config {
+      capacity             = 10000
+      max_samples_per_send = 2000
+      min_shards           = 1
+      max_shards           = 10
+      batch_send_deadline  = "5s"
+    }
+  }
+}
+
+// =========================
+// LOG
+// =========================
+
+// Scrape log file di sistema
+local.file_match "syslog_files" {
+  path_targets = [
+    { "__path__" = "/var/log/messages", "job" = "syslog" },
+    { "__path__" = "/var/log/secure", "job" = "secure" }
+  ]
+}
+
+// Scrape log container Docker (json-file)
+local.file_match "docker_files" {
+  path_targets = [
+    { "__path__" = "/var/lib/docker/containers/*/*-json.log", "job" = "docker" }
+  ]
+}
+
+// Pipeline log Docker (parsing JSON Docker)
+loki.process "docker_pipeline" {
+  forward_to = [loki.write.loki.receiver]
+
+  stage.docker {}
+
+  stage.labels {
+    values = {
+      env      = "preprod",
+      role     = "obs-central",
+      site     = "dc1",
+      instance = "obs-vm01",
+      source   = "docker"
+    }
+  }
+}
+
+// Pipeline log file host
+loki.process "hostlog_pipeline" {
+  forward_to = [loki.write.loki.receiver]
+
+  stage.labels {
+    values = {
+      env      = "preprod",
+      role     = "obs-central",
+      site     = "dc1",
+      instance = "obs-vm01",
+      source   = "host-logfile"
+    }
+  }
+}
+
+// Lettura log host file
+loki.source.file "host_files" {
+  targets    = local.file_match.syslog_files.targets
+  forward_to = [loki.process.hostlog_pipeline.receiver]
+}
+
+// Lettura log Docker file
+loki.source.file "docker_files" {
+  targets    = local.file_match.docker_files.targets
+  forward_to = [loki.process.docker_pipeline.receiver]
+}
+
+// Lettura journald (se disponibile nel nodo)
+loki.source.journal "journald" {
+  path    = "/var/log/journal"
+  max_age = "24h"
+  labels = {
+    job      = "journald",
+    env      = "preprod",
+    role     = "obs-central",
+    site     = "dc1",
+    instance = "obs-vm01",
+    source   = "journald"
+  }
+  forward_to = [loki.write.loki.receiver]
+}
+
+// Forward log a Loki
+loki.write "loki" {
+  endpoint {
+    url = "http://loki:3100/loki/api/v1/push"
+  }
+}
